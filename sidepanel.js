@@ -5,9 +5,7 @@ async function fetchCards() {
 
 function watchStorage() {
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.cards) {
-      refresh();
-    }
+    if (area === "local" && changes.cards) refresh();
   });
 }
 
@@ -26,7 +24,7 @@ async function sendHighlightWithFallback(tabId, anchor) {
     const res = await tabsSendMessage(tabId, { type: "HIGHLIGHT_ANCHOR", anchor });
     return !!res?.ok;
   } catch (e) {
-    console.log("[Agentic Cards] sendMessage failed, injecting content_script.js then retrying:", e?.message);
+    console.log("[Agentic Cards] sendMessage failed; injecting content_script.js and retrying:", e?.message);
     await chrome.scripting.executeScript({ target: { tabId }, files: ["content_script.js"] });
     const res2 = await tabsSendMessage(tabId, { type: "HIGHLIGHT_ANCHOR", anchor });
     return !!res2?.ok;
@@ -53,7 +51,6 @@ async function openAndHighlight(card) {
   chrome.tabs.onUpdated.addListener(listener);
 }
 
-
 function render(cards) {
   const container = document.getElementById("list");
   container.innerHTML = "";
@@ -65,12 +62,7 @@ function render(cards) {
     const src = node.querySelector(".src");
     src.textContent = c.sourceTitle || (c.sourceUrl ? new URL(c.sourceUrl).hostname : "Source");
     if (c.sourceUrl) src.href = c.sourceUrl;
-
-    // Intercept click to do open+highlight
-    src.addEventListener("click", (e) => {
-      e.preventDefault();
-      openAndHighlight(c);
-    });
+    src.addEventListener("click", (e) => { e.preventDefault(); openAndHighlight(c); });
 
     node.querySelector(".front").textContent = c.front;
     const backEl = node.querySelector(".back");
@@ -82,17 +74,13 @@ function render(cards) {
       await chrome.storage.local.set({ cards: next });
     });
 
-    node.querySelector(".flip").addEventListener("click", () => {
-      backEl.classList.toggle("hidden");
-    });
+    node.querySelector(".flip").addEventListener("click", () => backEl.classList.toggle("hidden"));
 
     container.appendChild(node);
   }
 }
 
-async function refresh() {
-  render(await fetchCards());
-}
+async function refresh() { render(await fetchCards()); }
 
 document.getElementById("refresh").addEventListener("click", refresh);
 watchStorage();
