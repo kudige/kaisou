@@ -1,3 +1,38 @@
+// --- keyword search state ---
+let kwQuery = "";
+let kwTokens = [];
+
+function debounce(fn, ms) {
+  let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+
+// Parse "quoted phrases" and words; AND across tokens
+function parseQuery(q) {
+  const out = [];
+  const re = /"([^"]+)"|(\S+)/g;
+  let m;
+  while ((m = re.exec(q))) out.push((m[1] || m[2]).toLowerCase());
+  return out;
+}
+
+// Normalize text for robust searching (case/diacritics insensitive)
+function norm(s) {
+  return (s || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, ""); // strip diacritics
+}
+
+// Check if a card matches all tokens (front/back/source + page title/summary)
+function cardMatches(card, page, tokens) {
+  if (!tokens.length) return true;
+  const hay = norm([
+    card.front, card.back, card.sourceTitle, card.sourceUrl,
+    page?.title, page?.summary
+  ].filter(Boolean).join(" "));
+  return tokens.every(t => hay.includes(norm(t)));
+}
+
 // ---------- data fetch -----------------------------------------------------
 async function fetchCards(){ const { cards = [] } = await chrome.storage.local.get("cards"); return cards; }
 async function fetchPages(){ const { pages = [] } = await chrome.storage.local.get("pages"); return pages; }
@@ -64,10 +99,29 @@ async function openAndHighlight(card){
 }
 
 // ---------- render: Library (page-grouped) ---------------------------------
-function renderLibrary(cards, pages){
+function renderLibrary(cards, pages) {
+  // Map pages by id for fast lookup
+  const pageById = new Map(pages.map(p => [p.id, p]));
+
+  // Filter cards by keywords
+  const filtered = kwTokens.length
+    ? cards.filter(c => cardMatches(c, pageById.get(c.pageId), kwTokens))
+    : cards;
+
+  // Group by page *after* filtering
   const byPageId = new Map();
+  for (const c of filtered) {
+    if (!byPageId.has(c.pageId)) byPageId.set(c.pageId, []);
+    byPageId.get(c.pageId).push(c);
+  }
+
+  // Sort pages (only those that have matches if searching)
+  const visiblePages = kwTokens.length
+    ? pages.filter(p => byPageId.has(p.id))
+    : pages;
+  const sortedPages = [...visiblePages].sort((a,b) => (b.updatedAt||0) - (a.updatedAt||0));
+
   for (const c of cards){ if (!byPageId.has(c.pageId)) byPageId.set(c.pageId, []); byPageId.get(c.pageId).push(c); }
-  const sortedPages = [...pages].sort((a,b) => (b.updatedAt||0) - (a.updatedAt||0));
 
   libraryEl.innerHTML = "";
   const pageTpl = document.getElementById("page-tpl");
@@ -126,6 +180,7 @@ async function refreshLibrary(){
   renderLibrary(cards, pages);
 }
 
+/*
 // ---------- render: Graph ---------------------------------------------------
 const gCanvas = document.getElementById("gcanvas");
 const gCtx = gCanvas.getContext("2d");
@@ -295,10 +350,11 @@ async function refreshGraph(){
 }
 
 gSearch.addEventListener("input", () => drawGraph(G, (gSearch.value||"").toLowerCase().trim()));
-
+*/
+  
 // ---------- boot -----------------------------------------------------------
 async function refresh(){
-  await Promise.all([refreshLibrary(), refreshGraph()]);
+  await Promise.all([refreshLibrary() /*, refreshGraph()*/]);
 }
 document.getElementById("refresh").addEventListener("click", refresh);
 watchStorage();
@@ -308,3 +364,26 @@ document.getElementById("rebuild")?.addEventListener("click", async () => {
   await chrome.runtime.sendMessage({ type: "REBUILD_GRAPH" });
   await Promise.all([refreshGraph(), refreshLibrary()]);
 });
+
+const kwTA = document.getElementById("kw");
+const kwClear = document.getElementById("kwclear");
+
+async function loadSavedQuery() {
+  const { ui_kw_query = "" } = await chrome.storage.local.get("ui_kw_query");
+  kwTA.value = ui_kw_query;
+  kwQuery = ui_kw_query;
+  kwTokens = parseQuery(ui_kw_query);
+}
+
+function setQuery(q) {
+  kwQuery = q;
+  kwTokens = parseQuery(q);
+  chrome.storage.local.set({ ui_kw_query: q });
+  refreshLibrary(); // only re-render Library view
+}
+
+kwTA.addEventListener("input", debounce(() => setQuery(kwTA.value), 150));
+kwClear.addEventListener("click", () => { kwTA.value = ""; setQuery(""); });
+
+// Initialize
+loadSavedQuery();
