@@ -162,3 +162,28 @@ chrome.runtime.onMessage.addListener((msg, _s, sendResponse) => {
     if (out.length) chrome.runtime.sendMessage({ type: "AUTO_EXTRACT", payload: out });
   } catch {}
 })();
+// --- Page summary (cheap heuristic) ---------------------------------------
+function extractPageSummary() {
+  // 1) <meta name="description">
+  const meta = document.querySelector('meta[name="description"]')?.content?.trim();
+  if (meta && meta.length > 40) return meta.slice(0, 400);
+
+  // 2) largest text block
+  let best = "", maxLen = 0;
+  for (const el of document.querySelectorAll("article, main, .content, #content, p")) {
+    const t = (el.innerText || "").replace(/\s+/g, " ").trim();
+    if (t.length > maxLen) { maxLen = t.length; best = t; }
+  }
+  if (!best) best = (document.body?.innerText || "").replace(/\s+/g, " ").trim();
+
+  // 3) first 2–3 sentences, cap length
+  const m = best.match(/(.+?[.!?])\s+(.+?[.!?])\s*(.+?[.!?])?/);
+  const summary = (m ? [m[1], m[2], m[3]].filter(Boolean).join(" ") : best).slice(0, 400);
+  return summary;
+}
+
+chrome.runtime.onMessage.addListener((msg, _s, sendResponse) => {
+  if (msg?.type === "GET_PAGE_SUMMARY") {
+    sendResponse({ title: document.title || "", summary: extractPageSummary() });
+  }
+});

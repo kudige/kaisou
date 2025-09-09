@@ -12,3 +12,13 @@ header h1 { font-size: 16px; margin: 0; flex: 1; }
 .hidden { display: none; }
 .actions { margin-top: 8px; }
 .actions .flip { border: 1px solid #ddd; background: #f8fafc; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
+.page { border: 1px solid #e5e7eb; border-radius: 12px; background:#fff; padding:10px; }
+.page + .page { margin-top: 12px; }
+.page-head { display:flex; align-items:center; gap:8px; }
+.page-head .ptitle { font-weight:600; color:#111; text-decoration:none; flex:1; }
+.page-head .count { font-size:12px; color:#64748b; }
+.page .psum { color:#334155; margin:6px 0 6px 24px; }
+.page .cards { margin-left:24px; display:grid; gap:8px; }
+.page.collapsed .psum, .page.collapsed .cards { display:none; }
+.page.collapsed .chev { transform: rotate(0deg); }
+.page .chev { border:0; background:transparent; cursor:pointer; transform: rotate(90deg); }
