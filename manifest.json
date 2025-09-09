@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Agentic Learning – Cards",
+  "version": "0.1.2",
+  "description": "Capture selections/inline concepts as cards; review in a side panel.",
+  "permissions": ["storage", "contextMenus", "sidePanel", "activeTab", "scripting", "notifications", "tabs"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "service_worker.js" },
+  "action": { "default_title": "Open Cards" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "commands": {
+    "capture-selection": {
+      "suggested_key": { "default": "Ctrl+Shift+K", "mac": "Command+Shift+K" },
+      "description": "Capture current selection as a card"
+    }
+  },
+  "icons": { "128": "icons/icon128.png" },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content_script.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
