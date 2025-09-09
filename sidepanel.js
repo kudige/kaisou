@@ -31,20 +31,53 @@ async function sendHighlightWithFallback(tabId, anchor) {
   }
 }
 
+function normalizeUrl(u) {
+  try {
+    const x = new URL(u);
+    return `${x.origin}${x.pathname}`; // ignore query/hash to survive minor changes
+  } catch { return u; }
+}
+
+async function findExistingTabByUrl(url) {
+  const all = await chrome.tabs.query({});
+  // 1) exact match
+  let t = all.find(tab => tab.url === url);
+  if (t) return t;
+  // 2) relaxed match (origin+path only)
+  const target = normalizeUrl(url);
+  t = all.find(tab => tab.url && normalizeUrl(tab.url) === target);
+  return t || null;
+}
+
 async function openAndHighlight(card) {
   if (!card.sourceUrl) return;
-  console.log("[Agentic Cards] opening source & highlighting", { anchor: card.anchor, url: card.sourceUrl });
+  console.log("[Agentic Cards] open/highlight", { anchor: card.anchor, url: card.sourceUrl });
 
+  // Try to find an existing tab first
+  const existing = await findExistingTabByUrl(card.sourceUrl);
+  if (existing) {
+    // Focus window + activate tab
+    try { await chrome.windows.update(existing.windowId, { focused: true }); } catch {}
+    await chrome.tabs.update(existing.id, { active: true });
+
+    // Try to highlight immediately; if content script missing, we inject + retry
+    if (card.anchor) {
+      const ok = await sendHighlightWithFallback(existing.id, card.anchor);
+      console.log("[Agentic Cards] highlight (existing tab) →", ok);
+    } else {
+      console.log("[Agentic Cards] no anchor on this card (re-capture to store one)");
+    }
+    return;
+  }
+
+  // Otherwise create a new tab and wait for load
   const tab = await chrome.tabs.create({ url: card.sourceUrl, active: true });
-
   const listener = async (tabId, info) => {
     if (tabId === tab.id && info.status === "complete") {
       chrome.tabs.onUpdated.removeListener(listener);
       if (card.anchor) {
         const ok = await sendHighlightWithFallback(tab.id, card.anchor);
-        console.log("[Agentic Cards] highlight result:", ok);
-      } else {
-        console.log("[Agentic Cards] no anchor on this card (re-capture to store one)");
+        console.log("[Agentic Cards] highlight (new tab) →", ok);
       }
     }
   };

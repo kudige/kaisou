@@ -3,7 +3,7 @@
   "name": "Agentic Learning – Cards",
   "version": "0.1.2",
   "description": "Capture selections/inline concepts as cards; review in a side panel.",
-  "permissions": ["storage", "contextMenus", "sidePanel", "activeTab", "scripting", "notifications", "tabs"],
+  "permissions": ["storage", "contextMenus", "sidePanel", "activeTab", "scripting", "notifications", "tabs", "windows"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "service_worker.js" },
   "action": { "default_title": "Open Cards" },
