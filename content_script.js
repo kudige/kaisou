@@ -1,5 +1,32 @@
 const LOG = (...a) => console.log("[Agentic Cards]", ...a);
 
+function isSearchResultsPage() {
+  const h = location.hostname;
+  const p = location.pathname;
+  if (/google\./.test(h) && p === "/search") return true;
+  if (/bing\./.test(h) && (p === "/search" || p === "/")) return true;
+  if (/yandex\./.test(h) && (p === "/search" || p === "/")) return true;
+  if (/duckduckgo\.com/.test(h)) return true;
+  return false;
+}
+function adOrSponsored(el) {
+  for (let n = el; n && n !== document.body; n = n.parentElement) {
+    const cls = (n.className || "").toString();
+    const id  = (n.id || "").toString();
+    const lab = (n.getAttribute?.("aria-label") || "").toLowerCase();
+    if (/ad[s]?|ads|sponsored|promoted/.test(cls) || /ad|ads|sponsored/.test(id)) return true;
+    if (lab.includes("ads") || lab.includes("sponsored")) return true;
+    if (n.matches?.("#tads, #bottomads, .b_ad, .results--ads, [data-text-ad], [data-ad]")) return true;
+  }
+  return false;
+}
+function mainContentRoots() {
+  // Prefer main/article/role=main; fall back to body
+  const roots = Array.from(document.querySelectorAll("main, article, [role='main'], #main, .article, .content, #content"));
+  return roots.length ? roots : [document.body];
+}
+
+
 // --- Selection → anchor ----------------------------------------------------
 function nearestBlockAncestor(node) {
   let el = node.nodeType === 1 ? node : node.parentElement;
@@ -144,22 +171,36 @@ chrome.runtime.onMessage.addListener((msg, _s, sendResponse) => {
 // --- Light auto-extract (optional) -----------------------------------------
 (function autoExtractOnce() {
   try {
-    const out = [];
-    for (const el of document.querySelectorAll("p, li")) {
-      const b = el.querySelector("b, strong");
-      if (!b) continue;
-      const boldText = b.textContent?.trim();
-      const full = el.textContent?.trim() || "";
-      if (!boldText || !full) continue;
-      const idx = full.indexOf(boldText);
-      if (idx >= 0) {
-        const after = full.slice(idx + boldText.length).trim();
-        const m = after.match(/^[:\-–—]\s*(.+)$/);
-        if (m && m[1] && boldText.length > 1 && m[1].length > 3) out.push({ kind: "qa", front: boldText, back: m[1] });
+    // Skip on search engines by default (ads & mixed UI)
+    if (isSearchResultsPage()) return;
+
+    const candidates = [];
+    for (const root of mainContentRoots()) {
+      const elems = root.querySelectorAll("p, li");
+      for (const el of elems) {
+        if (adOrSponsored(el)) continue;
+
+        const b = el.querySelector("b, strong");
+        if (!b) continue;
+        const boldText = b.textContent?.trim();
+        const full = el.textContent?.trim() || "";
+        if (!boldText || !full) continue;
+
+        const idx = full.indexOf(boldText);
+        if (idx >= 0) {
+          const after = full.slice(idx + boldText.length).trim();
+          const sep = after.match(/^[:\-–—]\s*(.+)$/);
+          if (sep && sep[1] && boldText.length > 1 && sep[1].length > 3) {
+            candidates.push({ kind: "qa", front: boldText, back: sep[1] });
+            if (candidates.length >= 5) break;
+          }
+        }
       }
-      if (out.length >= 5) break;
+      if (candidates.length >= 5) break;
     }
-    if (out.length) chrome.runtime.sendMessage({ type: "AUTO_EXTRACT", payload: out });
+    if (candidates.length) {
+      chrome.runtime.sendMessage({ type: "AUTO_EXTRACT", payload: candidates });
+    }
   } catch {}
 })();
 // --- Page summary (cheap heuristic) ---------------------------------------

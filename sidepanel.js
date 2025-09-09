@@ -260,6 +260,14 @@ function renderConceptDetail(node, cards){
     list.appendChild(div);
   }
   gDetail.appendChild(list);
+  const ignoreBtn = document.createElement("button");
+  ignoreBtn.textContent = "Ignore this concept";
+  ignoreBtn.onclick = async () => {
+	await chrome.runtime.sendMessage({ type: "ADD_STOPWORD", word: node.canonical });
+	await refreshGraph();
+  };
+  gDetail.appendChild(ignoreBtn);
+  
 }
 
 async function refreshGraph(){
@@ -295,3 +303,8 @@ async function refresh(){
 document.getElementById("refresh").addEventListener("click", refresh);
 watchStorage();
 refresh();
+
+document.getElementById("rebuild")?.addEventListener("click", async () => {
+  await chrome.runtime.sendMessage({ type: "REBUILD_GRAPH" });
+  await Promise.all([refreshGraph(), refreshLibrary()]);
+});

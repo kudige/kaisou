@@ -1,3 +1,43 @@
+const UNIGRAM_MIN_DF = 2; // tweak: drop singletons like "one" if they only appear once
+
+// --- Stopwords & helpers ---------------------------------------------------
+const STATIC_STOP = new Set(`
+a an the and or of in on for to with by as at is are was were be been being
+from that this these those into than then over under about via vs not no do does did done
+can could should would may might have has had will just up down out off per each any all most
+some more less between across within without but however therefore because so though although
+i you he she we they it its your our their my mine yours ours theirs oneself himself herself itself themselves
+one two three four five six seven eight nine ten hundred thousand million billion
+first second third another other others
+`.trim().split(/\s+/));
+
+async function getDynamicStop() {
+  const { conceptStop = [] } = await chrome.storage.local.get("conceptStop");
+  return new Set(conceptStop);
+}
+async function addToStop(word) {
+  const { conceptStop = [] } = await chrome.storage.local.get("conceptStop");
+  if (!conceptStop.includes(word)) conceptStop.push(word);
+  await chrome.storage.local.set({ conceptStop });
+}
+async function removeFromStop(word) {
+  const { conceptStop = [] } = await chrome.storage.local.get("conceptStop");
+  await chrome.storage.local.set({ conceptStop: conceptStop.filter(w => w !== word) });
+}
+
+function canonical(str){
+  return str.toLowerCase()
+    .replace(/[`~!@#$%^&*()_+=\[\]{}|;'",.<>/?\\]+/g, " ")
+    .replace(/\s+/g," ").trim()
+    .replace(/’/g,"'");
+}
+function isGoodToken(w, STOP){
+  if (!w || w.length < 3) return false;
+  if (STOP.has(w)) return false;
+  if (/^\d+$/.test(w)) return false;
+  return true;
+}
+
 // ---- Storage helpers ------------------------------------------------------
 const store = {
   async getCards() { const { cards = [] } = await chrome.storage.local.get("cards"); return cards; },
@@ -79,37 +119,38 @@ function notify(message){
 }
 function pingSidepanel(tab){ try { chrome.tabs.sendMessage(tab.id, { type: "CARDS_UPDATED" }); } catch {} }
 
-// ---- Concept extraction (tunable heuristic) -------------------------------
-const STOP = new Set(("a,an,the,and,or,of,in,on,for,to,with,by,as,at,is,are,was,were,be,been,being,from,that,this,these,those,into,than,then,over,under,about,via,vs,vs.,not,no,do,does,did,done,can,could,should,would,may,might,have,has,had,will,just,up,down,out,off,per,each,any,all,most,some,more,less,vs,between,across,within,without").split(","));
-function canonical(str){
-  return str.toLowerCase()
-    .replace(/[`~!@#$%^&*()_+=\[\]{}|;'",.<>/?\\]+/g, " ")
-    .replace(/\s+/g," ").trim()
-    .replace(/’/g,"'");
-}
-function isGoodToken(w){
-  if (!w || w.length < 2) return false;
-  if (STOP.has(w.toLowerCase())) return false;
-  if (/^\d+$/.test(w)) return false;
-  return true;
-}
-function extractConceptsFromText(text){
+async function extractConceptsFromText(text){
   if (!text) return [];
+  const STOP = new Set([ ...STATIC_STOP, ...(await getDynamicStop()) ]);
+
   const raw = canonical(text);
-  const words = raw.split(" ").filter(isGoodToken);
-  const out = new Set();
+  const words = raw.split(" ").filter(w => isGoodToken(w, STOP));
+
+  // Heuristics:
+  // - keep unigrams >= 4 chars unless they look too generic
+  // - keep bigrams/trigrams; they’re usually higher-signal
+  // - tiny plural stemmer: systems->system, studies->study, policies->policy
+  const stem = (w) => w.replace(/(ies)$/,'y').replace(/(sses|xes|zes|ches|shes)$/,'$1'.slice(1))
+                       .replace(/(s)$/,''); // naive but useful
+
+  const grams = new Set();
 
   // unigrams
-  for (const w of words) if (w.length >= 3) out.add(w);
+  for (const w of words) {
+    if (w.length >= 4 /*&& df.get(w) >= UNIGRAM_MIN_DF*/) grams.add(stem(w));
+  }
 
-  // bi/tri-grams (keep if somewhat distinctive)
-  for (let n of [2,3]){
-    for (let i=0;i+ n<=words.length;i++){
-      const gram = words.slice(i,i+n).join(" ");
-      if (gram.length >= 5) out.add(gram);
+  // bi/tri-grams
+  for (let n of [2,3]) {
+    for (let i=0;i+n<=words.length;i++) {
+      const g = words.slice(i,i+n).join(" ");
+      if (g.length >= 5) grams.add(g);
     }
   }
-  return [...out].slice(0, 25); // cap per card
+
+  // Optional DF threshold: if a unigram occurs only once across ALL cards, drop the super-short ones
+  // (We’ll compute DF quickly below)
+  return [...grams].slice(0, 30);
 }
 
 // ---- Graph build (rebuild entire graph for simplicity) --------------------
@@ -117,6 +158,15 @@ async function rebuildGraphFromCards(){
   const cards = await store.getCards();
   const conceptsMap = new Map(); // canonical -> node
   const edgesMap = new Map();    // "a|b" (sorted ids) -> edge
+
+  // before building conceptsMap
+  const df = new Map();
+  for (const c of cards) {
+	const toks = new Set((canonical(`${c.front} ${c.back}`)).split(" "));
+	for (const t of toks) {
+      if (t && t.length >= 3) df.set(t, (df.get(t)||0)+1);
+	}
+  }
 
   // pass 1: nodes + per-card concepts
   const cardConcepts = new Map(); // cardId -> [conceptIds]
@@ -251,6 +301,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === "GET_GRAPH") { store.getGraph().then(g => sendResponse(g)); return true; }
   if (msg?.type === "DELETE_CARD") {
     (async () => { await store.removeCard(msg.id); await rebuildGraphFromCards(); sendResponse({ ok: true }); })();
+    return true;
+  }
+  if (msg?.type === "ADD_STOPWORD") {
+	(async () => { await addToStop(msg.word); await rebuildGraphFromCards(); sendResponse({ ok:true }); })();
+	return true;
+  }
+  if (msg?.type === "REMOVE_STOPWORD") {
+	(async () => { await removeFromStop(msg.word); await rebuildGraphFromCards(); sendResponse({ ok:true }); })();
+	return true;
+  }
+  if (msg?.type === "REBUILD_GRAPH") {
+    (async () => { await rebuildGraphFromCards(); sendResponse({ ok: true }); })();
     return true;
   }
 });
