@@ -1,12 +1,10 @@
 // ---- Storage helpers ------------------------------------------------------
 const store = {
-  // cards
   async getCards() { const { cards = [] } = await chrome.storage.local.get("cards"); return cards; },
   async saveCards(cards){ await chrome.storage.local.set({ cards }); },
   async addCard(card){ const cards = await store.getCards(); cards.unshift(card); await store.saveCards(cards); },
   async removeCard(id){ const cards = await store.getCards(); await store.saveCards(cards.filter(c => c.id !== id)); },
 
-  // pages
   async getPages(){ const { pages = [] } = await chrome.storage.local.get("pages"); return pages; },
   async savePages(pages){ await chrome.storage.local.set({ pages }); },
   async upsertPage(p){ const pages = await store.getPages();
@@ -19,7 +17,11 @@ const store = {
     const pages = await store.getPages();
     const i = pages.findIndex(x => x.normUrl === normUrl);
     if (i >= 0) { pages[i].summary = summary; pages[i].updatedAt = Date.now(); await store.savePages(pages); }
-  }
+  },
+
+  // graph
+  async getGraph(){ const { concepts = [], edges = [] } = await chrome.storage.local.get(["concepts","edges"]); return { concepts, edges }; },
+  async saveGraph(concepts, edges){ await chrome.storage.local.set({ concepts, edges }); }
 };
 
 // ---- Side panel wiring ----------------------------------------------------
@@ -72,12 +74,117 @@ function cardFromAnchor(res, tab, pageId){
   };
 }
 
+function notify(message){
+  try { chrome.notifications?.create({ type: "basic", iconUrl: "icons/icon128.png", title: "Agentic Cards", message }); } catch {}
+}
+function pingSidepanel(tab){ try { chrome.tabs.sendMessage(tab.id, { type: "CARDS_UPDATED" }); } catch {} }
+
+// ---- Concept extraction (tunable heuristic) -------------------------------
+const STOP = new Set(("a,an,the,and,or,of,in,on,for,to,with,by,as,at,is,are,was,were,be,been,being,from,that,this,these,those,into,than,then,over,under,about,via,vs,vs.,not,no,do,does,did,done,can,could,should,would,may,might,have,has,had,will,just,up,down,out,off,per,each,any,all,most,some,more,less,vs,between,across,within,without").split(","));
+function canonical(str){
+  return str.toLowerCase()
+    .replace(/[`~!@#$%^&*()_+=\[\]{}|;'",.<>/?\\]+/g, " ")
+    .replace(/\s+/g," ").trim()
+    .replace(/’/g,"'");
+}
+function isGoodToken(w){
+  if (!w || w.length < 2) return false;
+  if (STOP.has(w.toLowerCase())) return false;
+  if (/^\d+$/.test(w)) return false;
+  return true;
+}
+function extractConceptsFromText(text){
+  if (!text) return [];
+  const raw = canonical(text);
+  const words = raw.split(" ").filter(isGoodToken);
+  const out = new Set();
+
+  // unigrams
+  for (const w of words) if (w.length >= 3) out.add(w);
+
+  // bi/tri-grams (keep if somewhat distinctive)
+  for (let n of [2,3]){
+    for (let i=0;i+ n<=words.length;i++){
+      const gram = words.slice(i,i+n).join(" ");
+      if (gram.length >= 5) out.add(gram);
+    }
+  }
+  return [...out].slice(0, 25); // cap per card
+}
+
+// ---- Graph build (rebuild entire graph for simplicity) --------------------
+async function rebuildGraphFromCards(){
+  const cards = await store.getCards();
+  const conceptsMap = new Map(); // canonical -> node
+  const edgesMap = new Map();    // "a|b" (sorted ids) -> edge
+
+  // pass 1: nodes + per-card concepts
+  const cardConcepts = new Map(); // cardId -> [conceptIds]
+  for (const c of cards){
+    const terms = extractConceptsFromText(`${c.front} ${c.back}`);
+    const ids = [];
+    for (const name of terms){
+      const key = canonical(name);
+      let node = conceptsMap.get(key);
+      if (!node){
+        node = {
+          id: crypto.randomUUID(),
+          name,        // first-seen variant
+          canonical: key,
+          aliases: new Set([name]),
+          cardIds: new Set(),
+          pageIds: new Set(),
+          count: 0,
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        };
+        conceptsMap.set(key, node);
+      } else {
+        node.aliases.add(name);
+        node.updatedAt = Date.now();
+      }
+      node.count++;
+      if (c.pageId) node.pageIds.add(c.pageId);
+      node.cardIds.add(c.id);
+      ids.push(node.id);
+    }
+    cardConcepts.set(c.id, Array.from(new Set(ids)));
+  }
+
+  // pass 2: edges by co-occurrence within each card
+  const idByCanonical = new Map(); for (const n of conceptsMap.values()) idByCanonical.set(n.canonical, n.id);
+  for (const ids of cardConcepts.values()){
+    for (let i=0;i<ids.length;i++){
+      for (let j=i+1;j<ids.length;j++){
+        const a = ids[i], b = ids[j];
+        const k = a < b ? `${a}|${b}` : `${b}|${a}`;
+        let e = edgesMap.get(k);
+        if (!e){ e = { id: k, a: a < b ? a : b, b: a < b ? b : a, weight: 0, updatedAt: Date.now() }; edgesMap.set(k, e); }
+        e.weight += 1;
+        e.updatedAt = Date.now();
+      }
+    }
+  }
+
+  // serialize sets
+  const concepts = [...conceptsMap.values()].map(n => ({
+    id: n.id, name: n.name, canonical: n.canonical,
+    aliases: [...n.aliases].slice(0,12),
+    cardIds: [...n.cardIds],
+    pageIds: [...n.pageIds],
+    count: n.count, createdAt: n.createdAt, updatedAt: n.updatedAt
+  }));
+  const edges = [...edgesMap.values()];
+
+  await store.saveGraph(concepts, edges);
+}
+
+// ---- Capture flow (now rebuilds graph) ------------------------------------
 async function captureFromTab(tab, fallbackSelectedText){
   if (!tab?.id) return;
   const page = await ensurePageForTab(tab);
   try {
     await ensureContentScript(tab.id);
-    // grab anchor AND a page summary (cheap heuristic in content_script)
     const [res, sum] = await Promise.all([
       chrome.tabs.sendMessage(tab.id, { type: "GET_SELECTION_ANCHOR" }),
       chrome.tabs.sendMessage(tab.id, { type: "GET_PAGE_SUMMARY" }).catch(() => null)
@@ -89,13 +196,14 @@ async function captureFromTab(tab, fallbackSelectedText){
     }
 
     if (res?.text?.trim()){
-      await store.addCard(cardFromAnchor(res, tab, page.id));
+      const card = cardFromAnchor(res, tab, page.id);
+      await store.addCard(card);
+      await rebuildGraphFromCards();
       notify("Captured selection with anchor");
       pingSidepanel(tab);
       return;
     }
   } catch {}
-  // Fallback: capture plain text (no anchor)
   const text = (fallbackSelectedText || "").trim();
   if (text){
     await store.addCard({
@@ -103,6 +211,7 @@ async function captureFromTab(tab, fallbackSelectedText){
       front: text, back: "", anchor: null,
       sourceUrl: tab?.url || "", sourceTitle: tab?.title || "", createdAt: Date.now()
     });
+    await rebuildGraphFromCards();
     notify("Captured selection (no anchor)");
     pingSidepanel(tab);
   } else {
@@ -110,22 +219,15 @@ async function captureFromTab(tab, fallbackSelectedText){
   }
 }
 
-function notify(message){
-  try { chrome.notifications?.create({ type: "basic", iconUrl: "icons/icon128.png", title: "Agentic Cards", message }); } catch {}
-}
-function pingSidepanel(tab){ try { chrome.tabs.sendMessage(tab.id, { type: "CARDS_UPDATED" }); } catch {} }
-
-// ---- Handlers -------------------------------------------------------------
+// ---- Events ---------------------------------------------------------------
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === "capture-selection") await captureFromTab(tab, info.selectionText);
 });
-
 chrome.commands?.onCommand.addListener(async (command) => {
   if (command !== "capture-selection") return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab) await captureFromTab(tab);
 });
-
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === "AUTO_EXTRACT") {
     (async () => {
@@ -133,20 +235,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const items = msg.payload || [];
       for (const it of items) {
         await store.addCard({
-          id: crypto.randomUUID(),
-          pageId: page?.id || null, kind: it.kind || "qa",
-          front: it.front, back: it.back || "", anchor: null,
-          sourceUrl: sender?.tab?.url || "", sourceTitle: sender?.tab?.title || "", createdAt: Date.now()
+          id: crypto.randomUUID(), pageId: page?.id || null,
+          kind: it.kind || "qa", front: it.front, back: it.back || "",
+          anchor: null, sourceUrl: sender?.tab?.url || "", sourceTitle: sender?.tab?.title || "", createdAt: Date.now()
         });
       }
+      await rebuildGraphFromCards();
       notify(`Auto-captured ${items.length} concept(s)`);
       if (sender.tab) pingSidepanel(sender.tab);
       sendResponse?.({ ok: true });
-    })();
-    return true;
+    })(); return true;
   }
-
   if (msg?.type === "GET_CARDS") { store.getCards().then(cards => sendResponse({ cards })); return true; }
   if (msg?.type === "GET_PAGES") { store.getPages().then(pages => sendResponse({ pages })); return true; }
-  if (msg?.type === "DELETE_CARD") { store.removeCard(msg.id).then(() => sendResponse({ ok: true })); return true; }
+  if (msg?.type === "GET_GRAPH") { store.getGraph().then(g => sendResponse(g)); return true; }
+  if (msg?.type === "DELETE_CARD") {
+    (async () => { await store.removeCard(msg.id); await rebuildGraphFromCards(); sendResponse({ ok: true }); })();
+    return true;
+  }
 });
+
+// Rebuild graph on install/start (safety)
+(async () => { try { await rebuildGraphFromCards(); } catch {} })();

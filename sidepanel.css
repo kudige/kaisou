@@ -22,3 +22,16 @@ header h1 { font-size: 16px; margin: 0; flex: 1; }
 .page.collapsed .psum, .page.collapsed .cards { display:none; }
 .page.collapsed .chev { transform: rotate(0deg); }
 .page .chev { border:0; background:transparent; cursor:pointer; transform: rotate(90deg); }
+.tabs { display:flex; gap:6px; margin-left: 8px; }
+.tab { border:1px solid #e5e7eb; background:#f8fafc; padding:4px 8px; border-radius:6px; cursor:pointer; }
+.tab.active { background:#e2e8f0; }
+
+.hidden { display:none; }
+
+#library { padding: 8px; display: grid; gap: 10px; }
+#graphview { padding: 8px; display: grid; gap: 8px; }
+.graphbar { display:flex; align-items:center; gap:8px; }
+#gcanvas { width: 100%; height: 520px; border:1px solid #e5e7eb; border-radius: 8px; background: #fff; }
+#gdetail { border:1px dashed #e5e7eb; border-radius:8px; padding:8px; background:#fafafa; }
+#gdetail h3 { margin: 0 0 6px 0; }
+#gd-cards { display:grid; gap:8px; }

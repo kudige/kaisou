@@ -7,9 +7,23 @@
 </head>
 <body>
   <header>
-    <h1>Cards</h1>
-    <button id="refresh">↻</button>
+	<h1>Cards</h1>
+	<nav class="tabs">
+      <button id="tab-library" class="tab active">Library</button>
+      <button id="tab-graph" class="tab">Graph</button>
+	</nav>
+	<button id="refresh">↻</button>
   </header>
+
+  <main id="library"></main>
+  <section id="graphview" class="hidden">
+	<div class="graphbar">
+      <input id="gsearch" placeholder="Find concept…" />
+      <span id="gstats"></span>
+	</div>
+	<canvas id="gcanvas" width="900" height="520"></canvas>
+	<div id="gdetail"></div>
+  </section>
 
   <main id="list"></main>
 
