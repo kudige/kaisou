@@ -315,6 +315,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => { await rebuildGraphFromCards(); sendResponse({ ok: true }); })();
     return true;
   }
+  if (msg?.type === "CLEAR_ALL") {
+	(async () => {
+      try {
+		await chrome.storage.local.clear();
+		// Re-seed empty structures so the UI has stable keys
+		await chrome.storage.local.set({
+          cards: [], pages: [], concepts: [], edges: [],
+          conceptStop: [], ui_kw_query: ""
+		});
+		try { await chrome.alarms?.clearAll?.(); } catch {}
+		sendResponse({ ok: true });
+      } catch (e) {
+		sendResponse({ ok: false, error: e?.message || String(e) });
+      }
+	})();
+	return true;
+  }
+
 });
 
 // Rebuild graph on install/start (safety)

@@ -1,3 +1,15 @@
+// --- per-session open/closed state for cards ---
+let OPEN_CARD_IDS = new Set(JSON.parse(sessionStorage.getItem("open_card_ids") || "[]"));
+
+function saveOpenState() {
+  sessionStorage.setItem("open_card_ids", JSON.stringify([...OPEN_CARD_IDS]));
+}
+function isCardOpen(id) { return OPEN_CARD_IDS.has(id); }
+function setCardOpen(id, open) {
+  if (open) OPEN_CARD_IDS.add(id); else OPEN_CARD_IDS.delete(id);
+  saveOpenState();
+}
+
 // --- keyword search state ---
 let kwQuery = "";
 let kwTokens = [];
@@ -384,6 +396,33 @@ function setQuery(q) {
 
 kwTA.addEventListener("input", debounce(() => setQuery(kwTA.value), 150));
 kwClear.addEventListener("click", () => { kwTA.value = ""; setQuery(""); });
+document.getElementById("clearAll").addEventListener("click", async () => {
+  const ok = confirm("Clear ALL Agentic Cards data (cards, pages, graph, stopwords, search)? This cannot be undone.");
+  if (!ok) return;
+
+  // Clear per-session UI state
+  OPEN_CARD_IDS?.clear?.();
+  sessionStorage.removeItem("open_card_ids");
+
+  // Ask the worker to wipe storage (with fallbacks)
+  try {
+    const res = await chrome.runtime.sendMessage({ type: "CLEAR_ALL" });
+    if (!res?.ok) console.warn("CLEAR_ALL error:", res?.error);
+  } catch {
+    // Fallback if worker unreachable
+    await chrome.storage.local.clear();
+  }
+
+  // Reset local UI bits (keyword box, graph details)
+  try { kwTA.value = ""; setQuery(""); } catch {}
+  try {
+    if (typeof cancelAnimationFrame !== "undefined" && animationId) cancelAnimationFrame(animationId);
+    gDetail && (gDetail.innerHTML = "");
+  } catch {}
+
+  // Re-render everything
+  await Promise.all([refreshLibrary(), refreshGraph?.()]);
+});
 
 // Initialize
 loadSavedQuery();

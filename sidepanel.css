@@ -58,3 +58,12 @@ header h1 { font-size: 16px; margin: 0; flex: 1; }
   border-radius: 8px;
   cursor: pointer;
 }
+button.danger {
+  border: 1px solid #ef4444;
+  color: #ef4444;
+  background: #fff;
+  padding: 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+button.danger:hover { background: #fee2e2; }
