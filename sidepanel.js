@@ -165,6 +165,7 @@ function renderLibrary(cards, pages) {
 
     const wrap = node.querySelector(".cards");
     for (const c of children){
+	  if (c.autoMain) continue; // hide the auto-generated page card
       const ci = cardTpl.content.firstElementChild.cloneNode(true);
       const src = ci.querySelector(".src");
       src.textContent = c.sourceTitle || (c.sourceUrl ? new URL(c.sourceUrl).hostname : "Source");
@@ -190,6 +191,9 @@ function renderLibrary(cards, pages) {
 async function refreshLibrary(){
   const [cards, pages] = await Promise.all([fetchCards(), fetchPages()]);
   renderLibrary(cards, pages);
+}
+
+async function refreshGraph(){
 }
 
 /*
@@ -363,10 +367,18 @@ async function refreshGraph(){
 
 gSearch.addEventListener("input", () => drawGraph(G, (gSearch.value||"").toLowerCase().trim()));
 */
-  
+
+// Auto extract toggle
+const autoTgl = document.getElementById("autoExtractToggle");
+(async function initPrefs(){
+  const { autoExtractEnabled = true } = await chrome.storage.local.get("autoExtractEnabled");
+  autoTgl.checked = !!autoExtractEnabled;
+})();
+autoTgl.addEventListener("change", () => chrome.storage.local.set({ autoExtractEnabled: autoTgl.checked }));
+
 // ---------- boot -----------------------------------------------------------
 async function refresh(){
-  await Promise.all([refreshLibrary() /*, refreshGraph()*/]);
+  await Promise.all([refreshLibrary(), refreshGraph()]);
 }
 document.getElementById("refresh").addEventListener("click", refresh);
 watchStorage();

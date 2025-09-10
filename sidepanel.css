@@ -67,3 +67,5 @@ button.danger {
   cursor: pointer;
 }
 button.danger:hover { background: #fee2e2; }
+.prefs { padding:6px 8px; border-bottom:1px solid #eee; font-size:13px; color:#334155; }
+.prefs input { margin-right:6px; }

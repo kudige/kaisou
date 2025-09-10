@@ -279,22 +279,61 @@ chrome.commands?.onCommand.addListener(async (command) => {
   if (tab) await captureFromTab(tab);
 });
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg?.type === "AUTO_EXTRACT") {
-    (async () => {
-      const page = sender?.tab ? await ensurePageForTab(sender.tab) : null;
-      const items = msg.payload || [];
-      for (const it of items) {
-        await store.addCard({
-          id: crypto.randomUUID(), pageId: page?.id || null,
-          kind: it.kind || "qa", front: it.front, back: it.back || "",
-          anchor: null, sourceUrl: sender?.tab?.url || "", sourceTitle: sender?.tab?.title || "", createdAt: Date.now()
-        });
+  if (msg?.type === "AUTO_EXTRACT_MAIN") {
+	(async () => {
+      try {
+		const page = sender?.tab ? await ensurePageForTab(sender.tab) : null;
+		if (!page) { sendResponse?.({ ok:false, reason:"no page" }); return; }
+		const norm = s => (s||"").replace(/\s+/g," ").trim();
+		const hasLetters = s => /[A-Za-z\u00C0-\u024F]/.test(s||"");
+
+		const front = norm(msg.payload?.front);
+		const back  = norm(msg.payload?.back);
+		if (!hasLetters(front) || front.length < 5) { sendResponse?.({ ok:false, reason:"weak front" }); return; }
+
+		// Use the summary as the page summary too (if present)
+		if (back && hasLetters(back)) {
+          await store.setPageSummary(normalizeUrl(page.url || sender?.tab?.url || ""), back);
+		}
+
+		// Upsert: keep a single autoMain card per page
+		const cards = await store.getCards();
+		const i = cards.findIndex(c => c.pageId === page.id && c.autoMain === true);
+		if (i >= 0) {
+          cards[i] = {
+			...cards[i],
+			front,
+			back: back || cards[i].back || "",
+			sourceUrl: sender?.tab?.url || cards[i].sourceUrl || "",
+			sourceTitle: sender?.tab?.title || cards[i].sourceTitle || "",
+			updatedAt: Date.now()
+          };
+          await store.saveCards(cards);
+		} else {
+          await store.addCard({
+			id: crypto.randomUUID(),
+			pageId: page.id,
+			kind: "basic",
+			front,
+			back: back || "",
+			anchor: null,
+			autoMain: true,
+			sourceUrl: sender?.tab?.url || "",
+			sourceTitle: sender?.tab?.title || "",
+			createdAt: Date.now()
+          });
+		}
+
+		// If you have a graph rebuild, you can call it here safely
+		if (typeof rebuildGraphFromCards === "function") { try { await rebuildGraphFromCards(); } catch {} }
+
+		if (sender.tab) pingSidepanel(sender.tab);
+		sendResponse?.({ ok: true });
+      } catch (e) {
+		sendResponse?.({ ok:false, error: e?.message || String(e) });
       }
-      await rebuildGraphFromCards();
-      notify(`Auto-captured ${items.length} concept(s)`);
-      if (sender.tab) pingSidepanel(sender.tab);
-      sendResponse?.({ ok: true });
-    })(); return true;
+	})();
+	return true;
   }
   if (msg?.type === "GET_CARDS") { store.getCards().then(cards => sendResponse({ cards })); return true; }
   if (msg?.type === "GET_PAGES") { store.getPages().then(pages => sendResponse({ pages })); return true; }

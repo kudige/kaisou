@@ -168,41 +168,70 @@ chrome.runtime.onMessage.addListener((msg, _s, sendResponse) => {
   }
 });
 
-// --- Light auto-extract (optional) -----------------------------------------
-(function autoExtractOnce() {
-  try {
-    // Skip on search engines by default (ads & mixed UI)
-    if (isSearchResultsPage()) return;
+// ---------- Auto Extract ------------
+// --- helpers ---
+function isSearchResultsPage(){const h=location.hostname,p=location.pathname;
+  if(/google\./.test(h)&&p==="/search")return true;
+  if(/bing\./.test(h)&&(p==="/search"||p==="/"))return true;
+  if(/duckduckgo\.com/.test(h))return true; return false;}
+function hasLetters(s){ return /[A-Za-z\u00C0-\u024F]/.test(s||""); }
+function pageMainTitle(){
+  const h1 = document.querySelector("main h1, article h1, h1");
+  let t = (h1?.innerText || document.title || "").trim();
+  if (!t) return "";
+  // Split common delimiters and take the most informative chunk
+  const parts = t.split(/\s*[|–—\-:·•]\s*/).filter(Boolean);
+  if (parts.length > 1) {
+    // prefer the longest chunk with letters that doesn't look like the site name
+    const host = location.hostname.replace(/^www\./,'').split(".")[0];
+    parts.sort((a,b) => b.length - a.length);
+    const pick = parts.find(x => hasLetters(x) && !x.toLowerCase().includes(host)) || parts[0];
+    t = pick.trim();
+  }
+  return t;
+}
+function extractPageSummary() {
+  const meta = document.querySelector('meta[name="description"]')?.content?.trim();
+  if (meta && meta.length >= 40) return meta.slice(0, 400);
+  // fallback: first 2–3 sentences from largest content block
+  let best="", L=0;
+  for (const el of document.querySelectorAll("article, main, .content, #content, p")) {
+    const txt=(el.innerText||"").replace(/\s+/g," ").trim();
+    if (txt.length > L){ best=txt; L=txt.length; }
+  }
+  if (!best) best=(document.body?.innerText||"").replace(/\s+/g," ").trim();
+  const m=best.match(/(.+?[.!?])\s+(.+?[.!?])\s*(.+?[.!?])?/);
+  const s=(m?[m[1],m[2],m[3]].filter(Boolean).join(" "):best).slice(0,400);
+  return s;
+}
 
-    const candidates = [];
-    for (const root of mainContentRoots()) {
-      const elems = root.querySelectorAll("p, li");
-      for (const el of elems) {
-        if (adOrSponsored(el)) continue;
+// --- run once per page load, respect toggles/flags ---
+(function autoExtractMainOnce() {
+  if (window.__agentic_auto_extract_ran) return;
+  window.__agentic_auto_extract_ran = true;
 
-        const b = el.querySelector("b, strong");
-        if (!b) continue;
-        const boldText = b.textContent?.trim();
-        const full = el.textContent?.trim() || "";
-        if (!boldText || !full) continue;
+  if (window.__AGENTIC_DISABLE_AUTOEXTRACT) return;   // set by highlighter injection
+  if (isSearchResultsPage()) return;
 
-        const idx = full.indexOf(boldText);
-        if (idx >= 0) {
-          const after = full.slice(idx + boldText.length).trim();
-          const sep = after.match(/^[:\-–—]\s*(.+)$/);
-          if (sep && sep[1] && boldText.length > 1 && sep[1].length > 3) {
-            candidates.push({ kind: "qa", front: boldText, back: sep[1] });
-            if (candidates.length >= 5) break;
-          }
-        }
-      }
-      if (candidates.length >= 5) break;
+  chrome.storage.local.get(
+    { autoExtractEnabled: true, autoExtractBlock: [] },
+    ({ autoExtractEnabled, autoExtractBlock }) => {
+      if (!autoExtractEnabled) return;
+      const host = location.hostname.replace(/^www\./,'');
+      if (autoExtractBlock.includes(host)) return;
+
+      const front = pageMainTitle();
+      const back  = extractPageSummary();
+      // strict validation: require a good title
+      if (!hasLetters(front) || front.length < 5) return;
+
+      // Optional: allow summary to be empty; we still create a single main-topic card
+      const payload = { kind: "basic", front, back };
+      chrome.runtime.sendMessage({ type: "AUTO_EXTRACT_MAIN", payload });
     }
-    if (candidates.length) {
-      chrome.runtime.sendMessage({ type: "AUTO_EXTRACT", payload: candidates });
-    }
-  } catch {}
+  );
 })();
+
 // --- Page summary (cheap heuristic) ---------------------------------------
 function extractPageSummary() {
   // 1) <meta name="description">
